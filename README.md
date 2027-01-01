@@ -6,11 +6,12 @@ Home Assistant（Lovelace）で、AIアシスタント（Assist / LLM連携エ�
 ## 特徴
 
 - **画像素材ゼロ**: 顔文字と任意の絵文字バッジのみで軽量に動作
-- **状態連動 & フレームアニメーション**: `assist_satellite.*` や任意の `sensor` に連動して顔文字・色・CSSアニメーション・コマ送り（口パク等）を自動切替
-- **環境ムード / 状態バッジ**: `mood_entity` や `status_entities` から右上に絵文字バッジを表示
+- **状態連動 & フレームアニメーション**: `assist_satellite.*` に連動して顔文字・色・CSSアニメーション・コマ送り（口パク等）を自動切替
+- **フルスクリーンオーバーレイ（アニメーションなし）**: Bubble Card の PopUp のように画面全体へパッとオーバーレイ表示可能（`active` / `always` / `tap`）
+- **状態バッジ**: `status_entities` から右上に絵文字バッジを表示
 - **レトロゲーム風メッセージウィンドウ**: `message_entity` の内容を吹き出し表示（空のときも高さ維持でレイアウト崩れなし）
 - **レスポンシブ & 等幅フォールバック**: カード幅に合わせてスケーリング。カスタムフォント（例: `PixelMplus10`）の指定に対応
-- **ビジュアルエディタ対応**: Home Assistant のカード編集画面から GUI で全オプション（`faces` / `mood_badges` / `status_entities` を含む）を設定可能
+- **ビジュアルエディタ対応**: Home Assistant のカード編集画面から GUI で全オプション（`faces` / `status_entities` を含む）を設定可能
 - **標準 `tap_action` 対応**: `hass-action` イベントで Home Assistant 標準のアクション（`more-info`, `navigate`, `perform-action`, `assist` 等）に対応
 - **HACS対応 / ビルド不要**: `face-if-card.js` 1ファイルでそのまま動作
 
@@ -40,10 +41,10 @@ type: custom:face-if-card
 name: AI Assistant
 entity: assist_satellite.living_room
 message_entity: input_text.ai_last_reply
-mood_entity: sensor.living_ai_mood
 show_name: false
 show_state: true
 font_family: "'PixelMplus10', monospace"
+overlay: false
 faces:
   idle:
     text: "( - _ - )"
@@ -69,12 +70,24 @@ faces:
     text: "( > _ < )"
     animation: shake
     color: "#f87171"
-mood_badges:
-  hot: "🔥"
-  cold: "❄️"
-  cleaning: "🧹"
-  sleep: "💤"
 ```
+
+### フルスクリーンオーバーレイ設定（アクティブ時のみパッと表示）
+
+```yaml
+type: custom:face-if-card
+entity: assist_satellite.living_room
+message_entity: input_text.ai_last_reply
+overlay: true
+overlay_trigger: active
+# overlay_states:
+#   - listening
+#   - processing
+#   - responding
+```
+
+`overlay: true` の場合、Top Layer の `<dialog>` を使ってアニメーションなしで画面全体へ即座にオーバーレイします。  
+ダッシュボード編集モードおよびカードプレビュー時はオーバーレイを開かず、インライン表示（`OVERLAY` バッジ付き）になるため安全に編集できます。
 
 ### 横並びレイアウト（ワイドタブレット向け）+ 複数状態バッジ + タップアクション
 
@@ -90,7 +103,6 @@ show_name: true
 show_state: true
 max_message_lines: 3
 status_entities:
-  - sensor.living_ai_mood
   - entity: binary_sensor.vacuum_running
     badge: "🧹"
     state: "on"
@@ -109,21 +121,22 @@ tap_action:
 
 | オプション | 型 | デフォルト | 説明 |
 | --- | --- | --- | --- |
-| `entity` | `string` | `""` | 状態を参照するエンティティ（省略時は `idle` 顔で表示） |
+| `entity` | `string` | `""` | 状態を参照するアシストサテライト（`assist_satellite.*`。省略時は `idle` 顔で表示） |
 | `name` | `string` | `""` | カード上部に表示する名前 |
 | `show_name` | `boolean` | `false` | `name` を表示するか |
 | `show_state` | `boolean` | `true` | 状態ラベル（ピル表示）を表示するか |
 | `show_indicator` | `boolean` | `true` | `processing` 等の思考中ドット（`...`）を表示するか |
-| `message_entity` | `string` | `""` | 吹き出しに表示するメッセージのエンティティ |
+| `overlay` | `boolean` | `false` | `true` で画面全体へアニメーションなしにパッとオーバーレイ表示 |
+| `overlay_trigger` | `"active" \| "always" \| "tap"` | `"active"` | オーバーレイを開くタイミング（`active`=アクティブ状態時、`always`=常時、`tap`=タップ時） |
+| `overlay_states` | `string[] \| string` | `[]` | `active` モードでオーバーレイする状態一覧（省略時は `idle` / `unavailable` / `unknown` 等以外） |
+| `message_entity` | `string` | `""` | 吹き出しに表示するメッセージのエンティティ（`input_text` / `sensor` / `text`） |
 | `message_attribute` | `string` | `""` | `state` の代わりに参照する属性名 |
 | `message_prefix` | `string` | `""` | メッセージ先頭に付ける接頭辞（例: `▸ `） |
 | `keep_message_space` | `boolean` | `true` | メッセージが空でも最小高さを維持してガタつきを防ぐ |
 | `hide_empty_message` | `boolean` | `false` | `true` でメッセージが空のとき吹き出しを完全に非表示 |
 | `max_message_lines` | `number` | `0` | メッセージの最大行数（`0` で無制限） |
 | `layout` | `"vertical" \| "horizontal"` | `"vertical"` | 吹き出しの位置（下 / 右。狭い幅では自動で縦並びにフォールバック） |
-| `mood_entity` | `string` | `""` | ムードバッジ用エンティティ（カンマ区切りの複数状態にも対応） |
-| `mood_badges` | `object` | `{ hot, cold, cleaning, sleep }` | 状態名 → 絵文字（または `{ badge, label, color }`）のマッピング |
-| `status_entities` | `array` | `[]` | バッジ表示に使う追加エンティティの配列（文字列またはオブジェクト） |
+| `status_entities` | `array` | `[]` | バッジ表示に使う監視エンティティの配列（`{ entity, badge, state/states, label, color }`） |
 | `font_family` | `string` | PixelMplus10 + 等幅フォールバック | 顔文字とメッセージに適用するフォント |
 | `faces` | `object` | 内蔵デフォルト | 状態ごとの顔文字・色・アニメーション上書き |
 | `tap_action` | `object` | `{ action: "more-info" }` | カードタップ時の Home Assistant 標準アクション |
@@ -169,6 +182,7 @@ faces:
 - `--face-if-padding`: カード内余白（デフォルト: `14px`）
 - `--face-if-message-background`: 吹き出し背景色
 - `--face-if-message-border`: 吹き出し枠線色
+- `--face-if-overlay-background`: フルスクリーンオーバーレイ背景色（デフォルト: `rgba(10, 14, 24, 0.94)`）
 
 ## ライセンス
 

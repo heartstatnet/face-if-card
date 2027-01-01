@@ -7,7 +7,7 @@
 
 const CARD_TYPE = "face-if-card";
 const CARD_EDITOR_TYPE = "face-if-card-editor";
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.3.0";
 const CORE_EDITOR_FACE_KEYS = [
   "idle",
   "listening",
@@ -83,13 +83,6 @@ const STATE_ALIASES = {
   problem: "alert",
 };
 
-const DEFAULT_MOOD_BADGES = {
-  hot: "🔥",
-  cold: "❄️",
-  cleaning: "🧹",
-  sleep: "💤",
-};
-
 const DEFAULT_ACTIVE_STATUS_STATES = new Set([
   "on",
   "active",
@@ -105,16 +98,49 @@ const DEFAULT_ACTIVE_STATUS_STATES = new Set([
   "running",
 ]);
 
-const IGNORED_MOOD_STATES = new Set([
+const INACTIVE_OVERLAY_STATES = new Set([
   "",
-  "unknown",
-  "unavailable",
-  "none",
-  "null",
-  "off",
-  "normal",
   "idle",
+  "standby",
+  "ready",
+  "off",
+  "sleep",
+  "sleeping",
+  "unavailable",
+  "unknown",
 ]);
+
+const VALID_OVERLAY_TRIGGERS = new Set(["active", "always", "tap"]);
+
+/**
+ * Normalize overlay trigger keyword.
+ */
+function normalizeOverlayTrigger(value) {
+  if (typeof value !== "string") {
+    return "active";
+  }
+  const key = value.trim().toLowerCase();
+  return VALID_OVERLAY_TRIGGERS.has(key) ? key : "active";
+}
+
+/**
+ * Normalize overlay_states config into an array of lowercase state strings.
+ * Accepts either an array or a comma-separated string.
+ */
+function normalizeOverlayStates(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => String(item).trim().toLowerCase())
+      .filter((item) => item.length > 0);
+  }
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter((item) => item.length > 0);
+  }
+  return [];
+}
 
 const VALID_ANIMATIONS = new Set([
   "none",
@@ -270,42 +296,6 @@ function buildFacesMap(userFaces) {
 }
 
 /**
- * Build mood badges dictionary supporting string and object forms.
- */
-function buildMoodBadgesMap(userBadges) {
-  const merged =
-    userBadges && typeof userBadges === "object"
-      ? { ...DEFAULT_MOOD_BADGES, ...userBadges }
-      : { ...DEFAULT_MOOD_BADGES };
-  const map = {};
-  for (const [rawKey, value] of Object.entries(merged)) {
-    if (value === null || value === undefined || value === false) {
-      continue;
-    }
-    if (typeof value === "string" && value.trim()) {
-      map[rawKey] = {
-        badge: value.trim(),
-        label: rawKey,
-        color: null,
-      };
-    } else if (typeof value === "object" && typeof value.badge === "string" && value.badge.trim()) {
-      map[rawKey] = {
-        badge: value.badge.trim(),
-        label:
-          typeof value.label === "string" && value.label.trim()
-            ? value.label.trim()
-            : rawKey,
-        color:
-          typeof value.color === "string" && value.color.trim()
-            ? value.color.trim()
-            : null,
-      };
-    }
-  }
-  return map;
-}
-
-/**
  * Lookup a key in a map with exact match first, then lowercase match.
  */
 function lookupCaseInsensitive(map, key) {
@@ -389,6 +379,153 @@ const STYLES = `
 
   [hidden] {
     display: none !important;
+  }
+
+  :host([data-overlay-hidden="true"]) {
+    display: none !important;
+  }
+
+  :host([data-overlay-open="true"]) {
+    display: block !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: none !important;
+  }
+
+  .inline-anchor {
+    display: contents;
+  }
+
+  /* Fullscreen instant overlay (no open/close animation) */
+  dialog.overlay-dialog {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: clamp(16px, 4vw, 48px);
+    border: none;
+    background: var(--face-if-overlay-background, rgba(10, 14, 24, 0.94));
+    color: var(--face-if-text);
+    box-sizing: border-box;
+    overflow: auto;
+    transition: none !important;
+    animation: none !important;
+  }
+
+  dialog.overlay-dialog[open] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  dialog.overlay-dialog::backdrop {
+    background: rgba(5, 8, 16, 0.85);
+    transition: none !important;
+    animation: none !important;
+  }
+
+  dialog.overlay-dialog:focus {
+    outline: none;
+  }
+
+  .overlay-content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    max-width: 960px;
+    max-height: 720px;
+    margin: auto;
+    pointer-events: none;
+  }
+
+  .overlay-content > ha-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    pointer-events: auto;
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .overlay-content > ha-card .card-layout {
+    flex: 1 1 auto;
+    height: 100%;
+  }
+
+  .overlay-content > ha-card .face-stage,
+  .overlay-content > ha-card .message-box {
+    transition: none !important;
+  }
+
+  .overlay-content > ha-card .face-text {
+    font-size: clamp(2rem, 12cqi, 6.4rem);
+    transition: none !important;
+  }
+
+  .overlay-content > ha-card .card-layout.horizontal:not([data-narrow="true"]) .face-text {
+    font-size: clamp(1.8rem, 7.5cqi, 4.2rem);
+  }
+
+  .overlay-content > ha-card .message-text {
+    font-size: clamp(1rem, 3cqi, 1.85rem);
+  }
+
+  .overlay-content > ha-card .state-row {
+    font-size: clamp(0.75rem, 2.2cqi, 1.05rem);
+  }
+
+  .overlay-close {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
+    z-index: 10;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(17, 24, 39, 0.72);
+    color: var(--face-if-text, #f3f4f6);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .overlay-close:hover,
+  .overlay-close:focus-visible {
+    border-color: var(--face-if-accent);
+    color: var(--face-if-accent);
+    outline: none;
+  }
+
+  .overlay-edit-badge {
+    position: absolute;
+    top: 7px;
+    left: 9px;
+    z-index: 2;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--face-if-border);
+    background: var(--face-if-bg);
+    color: var(--face-if-accent);
+    font-size: 0.65rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    pointer-events: none;
   }
 
   ha-card {
@@ -883,7 +1020,6 @@ class FaceIfCard extends HTMLElement {
     this._config = null;
     this._hass = null;
     this._faces = null;
-    this._moodBadges = null;
     this._primaryEntity = undefined;
 
     this._activeFrameKey = null;
@@ -895,9 +1031,19 @@ class FaceIfCard extends HTMLElement {
     this._lastSignature = null;
     this._resizeObserver = null;
     this._rendered = false;
+    this._preview = false;
+    this._editMode = false;
+
+    this._overlayOpen = false;
+    this._overlayDismissed = false;
+    this._manualOverlayOpen = false;
+    this._lastOverlayActive = false;
 
     this._onTap = this._handleTap.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
+    this._onOverlayBackdropClick = this._handleOverlayBackdropClick.bind(this);
+    this._onOverlayCancel = this._handleOverlayCancel.bind(this);
+    this._onOverlayCloseClick = this._handleOverlayCloseClick.bind(this);
   }
 
   static getConfigElement() {
@@ -909,8 +1055,29 @@ class FaceIfCard extends HTMLElement {
       name: "AI Assistant",
       show_name: false,
       show_state: true,
-      mood_badges: { ...DEFAULT_MOOD_BADGES },
     };
+  }
+
+  set preview(value) {
+    this._preview = Boolean(value);
+    if (this._config && this._rendered) {
+      this._syncOverlayState(this._getCurrentState());
+    }
+  }
+
+  get preview() {
+    return this._preview;
+  }
+
+  set editMode(value) {
+    this._editMode = Boolean(value);
+    if (this._config && this._rendered) {
+      this._syncOverlayState(this._getCurrentState());
+    }
+  }
+
+  get editMode() {
+    return this._editMode;
   }
 
   setConfig(config) {
@@ -935,8 +1102,6 @@ class FaceIfCard extends HTMLElement {
           : "",
       message_prefix:
         typeof config.message_prefix === "string" ? config.message_prefix : "",
-      mood_entity:
-        typeof config.mood_entity === "string" ? config.mood_entity.trim() : "",
       status_entities: Array.isArray(config.status_entities)
         ? config.status_entities
         : [],
@@ -948,6 +1113,9 @@ class FaceIfCard extends HTMLElement {
           ? config.font_family.trim()
           : DEFAULT_FONT_FAMILY,
       layout,
+      overlay: Boolean(config.overlay),
+      overlay_trigger: normalizeOverlayTrigger(config.overlay_trigger),
+      overlay_states: normalizeOverlayStates(config.overlay_states),
       hide_empty_message: hideEmpty,
       max_message_lines:
         Number.isInteger(config.max_message_lines) &&
@@ -961,12 +1129,12 @@ class FaceIfCard extends HTMLElement {
     };
 
     this._faces = buildFacesMap(config.faces);
-    this._moodBadges = buildMoodBadgesMap(config.mood_badges);
     this._primaryEntity =
-      this._config.entity ||
-      this._config.message_entity ||
-      this._config.mood_entity ||
-      undefined;
+      this._config.entity || this._config.message_entity || undefined;
+
+    this._overlayDismissed = false;
+    this._manualOverlayOpen = false;
+    this._lastOverlayActive = false;
 
     this._lastSignature = null;
     this._stopFrameTimer();
@@ -1010,6 +1178,9 @@ class FaceIfCard extends HTMLElement {
     if (!this._config) {
       return 2;
     }
+    if (this._config.overlay && this._config.overlay_trigger !== "tap") {
+      return 0;
+    }
     if (this._config.message_entity && this._config.layout === "vertical") {
       return 3;
     }
@@ -1034,11 +1205,15 @@ class FaceIfCard extends HTMLElement {
       if (this._activeFrames && this._activeFrames.length > 1) {
         this._startFrameTimer();
       }
+      if (this._config) {
+        this._syncOverlayState(this._getCurrentState());
+      }
     }
   }
 
   disconnectedCallback() {
     this._stopFrameTimer();
+    this._closeOverlayDialog();
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -1072,6 +1247,11 @@ class FaceIfCard extends HTMLElement {
     // Face stage
     const stage = document.createElement("div");
     stage.className = "face-stage";
+
+    const overlayEditBadge = document.createElement("span");
+    overlayEditBadge.className = "overlay-edit-badge";
+    overlayEditBadge.hidden = true;
+    stage.appendChild(overlayEditBadge);
 
     const badgesEl = document.createElement("div");
     badgesEl.className = "badges";
@@ -1142,9 +1322,38 @@ class FaceIfCard extends HTMLElement {
     layout.appendChild(header);
     layout.appendChild(body);
     card.appendChild(layout);
-    root.appendChild(card);
+
+    const inlineAnchor = document.createElement("div");
+    inlineAnchor.className = "inline-anchor";
+    inlineAnchor.appendChild(card);
+    root.appendChild(inlineAnchor);
+
+    // Top-layer dialog for zero-animation fullscreen overlay
+    const overlayDialog = document.createElement("dialog");
+    overlayDialog.className = "overlay-dialog";
+    overlayDialog.addEventListener("click", this._onOverlayBackdropClick);
+    overlayDialog.addEventListener("cancel", this._onOverlayCancel);
+
+    const overlayCloseBtn = document.createElement("button");
+    overlayCloseBtn.type = "button";
+    overlayCloseBtn.className = "overlay-close";
+    overlayCloseBtn.setAttribute("aria-label", "閉じる");
+    overlayCloseBtn.textContent = "×";
+    overlayCloseBtn.addEventListener("click", this._onOverlayCloseClick);
+
+    const overlayContent = document.createElement("div");
+    overlayContent.className = "overlay-content";
+
+    overlayDialog.appendChild(overlayCloseBtn);
+    overlayDialog.appendChild(overlayContent);
+    root.appendChild(overlayDialog);
 
     this._els = {
+      inlineAnchor,
+      overlayDialog,
+      overlayCloseBtn,
+      overlayContent,
+      overlayEditBadge,
       card,
       layout,
       header,
@@ -1212,7 +1421,11 @@ class FaceIfCard extends HTMLElement {
     els.header.hidden = !showHeader;
     els.nameEl.textContent = cfg.name;
 
-    const isClickable = cfg.tap_action?.action !== "none";
+    const canOpenOnTap =
+      cfg.overlay &&
+      (cfg.overlay_trigger === "tap" ||
+        (cfg.overlay_trigger === "always" && this._overlayDismissed));
+    const isClickable = cfg.tap_action?.action !== "none" || canOpenOnTap;
     els.card.classList.toggle("clickable", isClickable);
     if (isClickable) {
       els.card.setAttribute("role", "button");
@@ -1221,6 +1434,193 @@ class FaceIfCard extends HTMLElement {
       els.card.removeAttribute("role");
       els.card.removeAttribute("tabindex");
     }
+  }
+
+  _isInEditOrPreviewMode() {
+    if (this._preview || this._editMode || this.hasAttribute("preview")) {
+      return true;
+    }
+    try {
+      const search = window.location?.search || "";
+      if (/[?&]edit=1(?:&|$)/.test(search)) {
+        return true;
+      }
+    } catch (_err) {
+      // Ignore location access issues
+    }
+    let node = this;
+    while (node) {
+      const tag = node.tagName;
+      if (
+        tag === "HUI-CARD-PREVIEW" ||
+        tag === "HUI-DIALOG-EDIT-CARD" ||
+        tag === "HUI-CARD-EDITOR"
+      ) {
+        return true;
+      }
+      if (node.editMode === true || node.lovelace?.editMode === true) {
+        return true;
+      }
+      if (node.classList && node.classList.contains("edit-mode")) {
+        return true;
+      }
+      node = node.parentNode || node.host || null;
+    }
+    return false;
+  }
+
+  _isOverlayStateActive(rawState) {
+    const cfg = this._config;
+    if (!cfg || !cfg.overlay) {
+      return false;
+    }
+    if (cfg.overlay_trigger === "always") {
+      return true;
+    }
+    if (cfg.overlay_trigger === "tap") {
+      return false;
+    }
+    const lower = String(rawState ?? "").trim().toLowerCase();
+    if (cfg.overlay_states && cfg.overlay_states.length > 0) {
+      return cfg.overlay_states.includes(lower);
+    }
+    return !INACTIVE_OVERLAY_STATES.has(lower);
+  }
+
+  _openOverlayDialog() {
+    const els = this._els;
+    if (!els || !els.overlayDialog) {
+      return;
+    }
+    if (els.card.parentNode !== els.overlayContent) {
+      els.overlayContent.appendChild(els.card);
+    }
+    this.removeAttribute("data-overlay-hidden");
+    this.setAttribute("data-overlay-open", "true");
+    if (!els.overlayDialog.open) {
+      try {
+        if (typeof els.overlayDialog.showModal === "function") {
+          els.overlayDialog.showModal();
+        } else {
+          els.overlayDialog.setAttribute("open", "");
+        }
+      } catch (_err) {
+        els.overlayDialog.setAttribute("open", "");
+      }
+    }
+    this._overlayOpen = true;
+    this._updateNarrowState();
+  }
+
+  _closeOverlayDialog() {
+    const els = this._els;
+    if (!els || !els.overlayDialog) {
+      this._overlayOpen = false;
+      return;
+    }
+    if (els.overlayDialog.open) {
+      try {
+        if (typeof els.overlayDialog.close === "function") {
+          els.overlayDialog.close();
+        } else {
+          els.overlayDialog.removeAttribute("open");
+        }
+      } catch (_err) {
+        els.overlayDialog.removeAttribute("open");
+      }
+    }
+    if (els.card.parentNode !== els.inlineAnchor) {
+      els.inlineAnchor.appendChild(els.card);
+    }
+    this.removeAttribute("data-overlay-open");
+    this._overlayOpen = false;
+    this._updateNarrowState();
+  }
+
+  _syncOverlayState(rawState) {
+    const cfg = this._config;
+    const els = this._els;
+    if (!cfg || !els) {
+      return;
+    }
+
+    if (!cfg.overlay) {
+      this._closeOverlayDialog();
+      this.removeAttribute("data-overlay-hidden");
+      els.overlayEditBadge.hidden = true;
+      return;
+    }
+
+    const inEdit = this._isInEditOrPreviewMode();
+    if (inEdit) {
+      this._closeOverlayDialog();
+      this.removeAttribute("data-overlay-hidden");
+      els.overlayEditBadge.hidden = false;
+      els.overlayEditBadge.textContent = `OVERLAY · ${cfg.overlay_trigger}`;
+      return;
+    }
+
+    els.overlayEditBadge.hidden = true;
+
+    let shouldOpen = false;
+    let shouldHideInline = false;
+
+    if (cfg.overlay_trigger === "tap") {
+      shouldOpen = this._manualOverlayOpen;
+      shouldHideInline = false;
+    } else if (cfg.overlay_trigger === "always") {
+      shouldOpen = !this._overlayDismissed;
+      shouldHideInline = false;
+    } else {
+      const isActive = this._isOverlayStateActive(rawState);
+      if (!isActive) {
+        this._overlayDismissed = false;
+      }
+      this._lastOverlayActive = isActive;
+      shouldOpen = isActive && !this._overlayDismissed;
+      shouldHideInline = !shouldOpen;
+    }
+
+    if (shouldOpen && this.isConnected) {
+      this._openOverlayDialog();
+    } else {
+      this._closeOverlayDialog();
+      if (shouldHideInline) {
+        this.setAttribute("data-overlay-hidden", "true");
+      } else {
+        this.removeAttribute("data-overlay-hidden");
+      }
+    }
+  }
+
+  _dismissOverlay() {
+    if (!this._config || !this._config.overlay) {
+      return;
+    }
+    if (this._config.overlay_trigger === "tap") {
+      this._manualOverlayOpen = false;
+    } else {
+      this._overlayDismissed = true;
+    }
+    this._syncOverlayState(this._getCurrentState());
+    this._applyStaticConfig();
+  }
+
+  _handleOverlayBackdropClick(event) {
+    if (event.target === this._els?.overlayDialog) {
+      event.stopPropagation();
+      this._dismissOverlay();
+    }
+  }
+
+  _handleOverlayCancel(event) {
+    event.preventDefault();
+    this._dismissOverlay();
+  }
+
+  _handleOverlayCloseClick(event) {
+    event.stopPropagation();
+    this._dismissOverlay();
   }
 
   _getCurrentState() {
@@ -1273,69 +1673,32 @@ class FaceIfCard extends HTMLElement {
       badges.push(entry);
     };
 
-    const collectFromMoodState = (raw) => {
-      if (raw === undefined || raw === null) {
-        return;
-      }
-      const str = String(raw).trim();
-      if (!str || IGNORED_MOOD_STATES.has(str.toLowerCase())) {
-        return;
-      }
-      const direct = lookupCaseInsensitive(this._moodBadges, str);
-      if (direct) {
-        pushBadge(direct);
-        return;
-      }
-      if (str.includes(",")) {
-        for (const token of str.split(",")) {
-          const trimmed = token.trim();
-          if (!trimmed || IGNORED_MOOD_STATES.has(trimmed.toLowerCase())) {
-            continue;
-          }
-          const matched = lookupCaseInsensitive(this._moodBadges, trimmed);
-          if (matched) {
-            pushBadge(matched);
-          }
-        }
-      }
-    };
-
-    if (cfg.mood_entity && hass?.states) {
-      const moodObj = hass.states[cfg.mood_entity];
-      if (moodObj) {
-        collectFromMoodState(moodObj.state);
-      }
-    }
-
     if (cfg.status_entities.length > 0 && hass?.states) {
       for (const item of cfg.status_entities) {
-        if (typeof item === "string") {
-          const obj = hass.states[item.trim()];
-          if (obj) {
-            collectFromMoodState(obj.state);
-          }
-        } else if (item && typeof item === "object" && typeof item.entity === "string") {
+        if (
+          item &&
+          typeof item === "object" &&
+          typeof item.entity === "string" &&
+          typeof item.badge === "string" &&
+          item.badge.trim()
+        ) {
           const obj = hass.states[item.entity.trim()];
           if (!obj) {
             continue;
           }
           const val = String(obj.state ?? "");
-          if (typeof item.badge === "string" && item.badge.trim()) {
-            if (matchesStatusCondition(val, item)) {
-              pushBadge({
-                badge: item.badge.trim(),
-                label:
-                  typeof item.label === "string" && item.label.trim()
-                    ? item.label.trim()
-                    : obj.attributes?.friendly_name || item.entity,
-                color:
-                  typeof item.color === "string" && item.color.trim()
-                    ? item.color.trim()
-                    : null,
-              });
-            }
-          } else {
-            collectFromMoodState(val);
+          if (matchesStatusCondition(val, item)) {
+            pushBadge({
+              badge: item.badge.trim(),
+              label:
+                typeof item.label === "string" && item.label.trim()
+                  ? item.label.trim()
+                  : obj.attributes?.friendly_name || item.entity,
+              color:
+                typeof item.color === "string" && item.color.trim()
+                  ? item.color.trim()
+                  : null,
+            });
           }
         }
       }
@@ -1377,6 +1740,8 @@ class FaceIfCard extends HTMLElement {
     const els = this._els;
 
     const rawState = this._getCurrentState();
+    this._syncOverlayState(rawState);
+
     const face = this._resolveFace(rawState);
     const stateLabelText = formatStateLabel(
       rawState,
@@ -1547,10 +1912,45 @@ class FaceIfCard extends HTMLElement {
   }
 
   _handleTap(event) {
-    if (!this._config || this._config.tap_action?.action === "none") {
+    if (!this._config) {
+      return;
+    }
+
+    if (this._config.overlay && !this._isInEditOrPreviewMode()) {
+      if (this._config.overlay_trigger === "tap" && !this._overlayOpen) {
+        event.stopPropagation();
+        this._manualOverlayOpen = true;
+        this._syncOverlayState(this._getCurrentState());
+        return;
+      }
+      if (
+        this._config.overlay_trigger === "always" &&
+        this._overlayDismissed &&
+        !this._overlayOpen
+      ) {
+        event.stopPropagation();
+        this._overlayDismissed = false;
+        this._syncOverlayState(this._getCurrentState());
+        this._applyStaticConfig();
+        return;
+      }
+    }
+
+    if (this._config.tap_action?.action === "none") {
       return;
     }
     event.stopPropagation();
+
+    const action = this._config.tap_action?.action;
+    if (
+      this._overlayOpen &&
+      (action === "more-info" ||
+        action === "navigate" ||
+        action === "url" ||
+        action === "assist")
+    ) {
+      this._dismissOverlay();
+    }
 
     const actionConfig = {
       entity: this._config.tap_action?.entity || this._primaryEntity,
@@ -1569,7 +1969,14 @@ class FaceIfCard extends HTMLElement {
   }
 
   _handleKeyDown(event) {
-    if (!this._config || this._config.tap_action?.action === "none") {
+    if (!this._config) {
+      return;
+    }
+    const canOpenOnTap =
+      this._config.overlay &&
+      (this._config.overlay_trigger === "tap" ||
+        (this._config.overlay_trigger === "always" && this._overlayDismissed));
+    if (this._config.tap_action?.action === "none" && !canOpenOnTap) {
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -1584,7 +1991,7 @@ class FaceIfCard extends HTMLElement {
  * ========================================================================== */
 
 const EDITOR_FORM_SCHEMA = [
-  { name: "entity", selector: { entity: {} } },
+  { name: "entity", selector: { entity: { domain: "assist_satellite" } } },
   { name: "name", selector: { text: {} } },
   {
     type: "grid",
@@ -1616,10 +2023,35 @@ const EDITOR_FORM_SCHEMA = [
   },
   {
     type: "expandable",
+    title: "オーバーレイ設定",
+    icon: "mdi:fullscreen",
+    schema: [
+      { name: "overlay", selector: { boolean: {} } },
+      {
+        name: "overlay_trigger",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "active", label: "アクティブ時のみ（idle以外）" },
+              { value: "always", label: "常にオーバーレイ" },
+              { value: "tap", label: "タップ時にオーバーレイ" },
+            ],
+          },
+        },
+      },
+      { name: "overlay_states", selector: { text: {} } },
+    ],
+  },
+  {
+    type: "expandable",
     title: "メッセージ / 吹き出し設定",
     icon: "mdi:message-text-outline",
     schema: [
-      { name: "message_entity", selector: { entity: {} } },
+      {
+        name: "message_entity",
+        selector: { entity: { domain: ["input_text", "sensor", "text"] } },
+      },
       { name: "message_attribute", selector: { text: {} } },
       {
         type: "grid",
@@ -1637,37 +2069,37 @@ const EDITOR_FORM_SCHEMA = [
   },
   {
     type: "expandable",
-    title: "ムード / アクション",
+    title: "アクション",
     icon: "mdi:gesture-tap",
-    schema: [
-      { name: "mood_entity", selector: { entity: {} } },
-      { name: "tap_action", selector: { ui_action: {} } },
-    ],
+    schema: [{ name: "tap_action", selector: { ui_action: {} } }],
   },
 ];
 
 const EDITOR_LABELS = {
-  entity: "状態エンティティ (entity)",
+  entity: "アシストサテライト (entity)",
   name: "カード名 (name)",
   show_name: "名前を表示",
   show_state: "状態ラベルを表示",
   show_indicator: "思考インジケーター",
   layout: "吹き出し位置",
   font_family: "フォント (font_family)",
+  overlay: "画面全体にオーバーレイ表示（アニメーションなし）",
+  overlay_trigger: "オーバーレイ表示タイミング",
+  overlay_states: "オーバーレイする状態（カンマ区切り・任意）",
   message_entity: "メッセージエンティティ (message_entity)",
   message_attribute: "参照属性名（任意）",
   message_prefix: "先頭接頭辞（例: ▸ ）",
   max_message_lines: "最大行数（0=無制限）",
   hide_empty_message: "空メッセージ時に吹き出しを非表示",
-  mood_entity: "ムードエンティティ (mood_entity)",
   tap_action: "タップアクション",
 };
 
 const EDITOR_HELPERS = {
-  entity: "assist_satellite.* や sensor.* など（未指定時は idle 表示）",
+  entity: "assist_satellite.* のみ選択できます（未指定時は idle 表示）",
   font_family: "例: 'PixelMplus10', monospace",
+  overlay_states: "未指定時は idle / unavailable / unknown 以外でオーバーレイ表示",
+  message_entity: "input_text / sensor / text エンティティを選択できます",
   message_attribute: "未指定時は state を表示します",
-  mood_entity: "カンマ区切りで複数ムード（例: hot,cleaning）にも対応",
 };
 
 const EDITOR_STYLES = `
@@ -1807,13 +2239,6 @@ const EDITOR_STYLES = `
     font-weight: 600;
   }
 
-  .badge-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) 68px minmax(0, 1fr) auto;
-    gap: 6px;
-    align-items: center;
-  }
-
   .field {
     display: flex;
     flex-direction: column;
@@ -1906,12 +2331,6 @@ const EDITOR_STYLES = `
   }
 
   @media (max-width: 460px) {
-    .badge-row {
-      grid-template-columns: minmax(0, 1fr) 62px auto;
-    }
-    .badge-row .badge-label-input {
-      grid-column: 1 / -1;
-    }
     .row-inline {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -1977,9 +2396,6 @@ class FaceIfCardEditor extends HTMLElement {
     this._syncForm();
     if (skipSection !== "faces") {
       this._renderFacesList();
-    }
-    if (skipSection !== "badges") {
-      this._renderBadgesList();
     }
     if (skipSection !== "status") {
       this._renderStatusList();
@@ -2070,48 +2486,12 @@ class FaceIfCardEditor extends HTMLElement {
     facesSec.body.appendChild(facesActions);
     container.appendChild(facesSec.details);
 
-    // Mood badges section
-    const badgesSec = this._createSection("ムードバッジ (mood_badges)");
-    const badgesNote = document.createElement("p");
-    badgesNote.className = "section-note";
-    badgesNote.textContent =
-      "mood_entity の状態名と表示する絵文字バッジの対応表です。";
-    badgesSec.body.appendChild(badgesNote);
-
-    const badgesList = document.createElement("div");
-    badgesList.style.display = "flex";
-    badgesList.style.flexDirection = "column";
-    badgesList.style.gap = "6px";
-    badgesSec.body.appendChild(badgesList);
-
-    const badgesActions = document.createElement("div");
-    badgesActions.className = "section-actions";
-    const addBadgeBtn = document.createElement("button");
-    addBadgeBtn.type = "button";
-    addBadgeBtn.className = "btn btn-primary";
-    addBadgeBtn.textContent = "＋ バッジを追加";
-    addBadgeBtn.addEventListener("click", () => this._addBadgeRow());
-    const resetBadgesBtn = document.createElement("button");
-    resetBadgesBtn.type = "button";
-    resetBadgesBtn.className = "btn";
-    resetBadgesBtn.textContent = "デフォルトに戻す";
-    resetBadgesBtn.addEventListener("click", () => {
-      const next = clonePlain(this._config);
-      delete next.mood_badges;
-      this._emitConfig(next, null);
-      this._renderBadgesList();
-    });
-    badgesActions.appendChild(addBadgeBtn);
-    badgesActions.appendChild(resetBadgesBtn);
-    badgesSec.body.appendChild(badgesActions);
-    container.appendChild(badgesSec.details);
-
     // Status entities section
     const statusSec = this._createSection("状態エンティティバッジ (status_entities)");
     const statusNote = document.createElement("p");
     statusNote.className = "section-note";
     statusNote.textContent =
-      "複数エンティティを監視してバッジを表示します。バッジ未入力時は mood_badges の対応表を使用します。";
+      "複数エンティティを監視して一致状態に絵文字バッジを表示します。";
     statusSec.body.appendChild(statusNote);
 
     const statusList = document.createElement("div");
@@ -2137,8 +2517,6 @@ class FaceIfCardEditor extends HTMLElement {
       haForm,
       facesBadge: facesSec.badge,
       facesList,
-      badgesBadge: badgesSec.badge,
-      badgesList,
       statusBadge: statusSec.badge,
       statusList,
     };
@@ -2195,6 +2573,13 @@ class FaceIfCardEditor extends HTMLElement {
             ? "horizontal"
             : "vertical",
       font_family: cfg.font_family || "",
+      overlay: Boolean(cfg.overlay),
+      overlay_trigger: normalizeOverlayTrigger(cfg.overlay_trigger),
+      overlay_states: Array.isArray(cfg.overlay_states)
+        ? cfg.overlay_states.join(", ")
+        : typeof cfg.overlay_states === "string"
+          ? cfg.overlay_states
+          : "",
       message_entity: cfg.message_entity || "",
       message_attribute: cfg.message_attribute || "",
       message_prefix: cfg.message_prefix || "",
@@ -2203,7 +2588,6 @@ class FaceIfCardEditor extends HTMLElement {
           ? cfg.max_message_lines
           : 0,
       hide_empty_message: hideEmpty,
-      mood_entity: cfg.mood_entity || "",
       tap_action:
         cfg.tap_action && typeof cfg.tap_action === "object"
           ? clonePlain(cfg.tap_action)
@@ -2227,7 +2611,6 @@ class FaceIfCardEditor extends HTMLElement {
       "message_entity",
       "message_attribute",
       "message_prefix",
-      "mood_entity",
     ];
     for (const key of stringFields) {
       if (typeof val[key] === "string" && val[key].length > 0) {
@@ -2242,6 +2625,26 @@ class FaceIfCardEditor extends HTMLElement {
     next.show_indicator = val.show_indicator !== false;
     next.layout = val.layout === "horizontal" ? "horizontal" : "vertical";
     delete next.message_position;
+
+    if (val.overlay) {
+      next.overlay = true;
+    } else {
+      delete next.overlay;
+    }
+
+    const overlayTrigger = normalizeOverlayTrigger(val.overlay_trigger);
+    if (overlayTrigger !== "active") {
+      next.overlay_trigger = overlayTrigger;
+    } else {
+      delete next.overlay_trigger;
+    }
+
+    const overlayStates = normalizeOverlayStates(val.overlay_states);
+    if (overlayStates.length > 0) {
+      next.overlay_states = overlayStates;
+    } else {
+      delete next.overlay_states;
+    }
 
     if (val.hide_empty_message) {
       next.hide_empty_message = true;
@@ -2277,13 +2680,6 @@ class FaceIfCardEditor extends HTMLElement {
         : [];
     this._els.facesBadge.textContent =
       faceKeys.length > 0 ? `カスタム ${faceKeys.length}件` : "デフォルト";
-
-    const badgeKeys =
-      this._config.mood_badges && typeof this._config.mood_badges === "object"
-        ? Object.keys(this._config.mood_badges)
-        : [];
-    this._els.badgesBadge.textContent =
-      badgeKeys.length > 0 ? `カスタム ${badgeKeys.length}件` : "デフォルト";
 
     const statusCount = Array.isArray(this._config.status_entities)
       ? this._config.status_entities.length
@@ -2576,140 +2972,6 @@ class FaceIfCardEditor extends HTMLElement {
     this._renderFacesList();
   }
 
-  /* ---- mood_badges editor ---- */
-
-  _getEditableBadgeEntries() {
-    const merged = buildMoodBadgesMap(this._config.mood_badges);
-    return Object.entries(merged).map(([key, info]) => ({
-      key,
-      badge: info.badge,
-      label: info.label !== key ? info.label : "",
-    }));
-  }
-
-  _renderBadgesList() {
-    const list = this._els.badgesList;
-    list.innerHTML = "";
-    const entries = this._getEditableBadgeEntries();
-    if (entries.length === 0) {
-      const p = document.createElement("p");
-      p.className = "empty-hint";
-      p.textContent = "バッジが設定されていません。";
-      list.appendChild(p);
-      return;
-    }
-    for (const item of entries) {
-      list.appendChild(this._buildBadgeRow(item));
-    }
-  }
-
-  _buildBadgeRow(item) {
-    let currentKey = item.key;
-    const row = document.createElement("div");
-    row.className = "badge-row";
-
-    const keyInput = document.createElement("input");
-    keyInput.type = "text";
-    keyInput.className = "mono";
-    keyInput.value = item.key;
-    keyInput.placeholder = "状態名";
-
-    const badgeInput = document.createElement("input");
-    badgeInput.type = "text";
-    badgeInput.value = item.badge;
-    badgeInput.placeholder = "🔥";
-
-    const labelInput = document.createElement("input");
-    labelInput.type = "text";
-    labelInput.className = "badge-label-input";
-    labelInput.value = item.label;
-    labelInput.placeholder = "ラベル（任意）";
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn btn-danger";
-    delBtn.textContent = "削除";
-
-    const commit = (newKeyOverride) => {
-      const next = clonePlain(this._config);
-      const map =
-        next.mood_badges && typeof next.mood_badges === "object"
-          ? clonePlain(next.mood_badges)
-          : {};
-      const targetKey = (
-        newKeyOverride !== undefined ? newKeyOverride : keyInput.value
-      ).trim();
-      if (!targetKey) {
-        return;
-      }
-      if (targetKey !== currentKey) {
-        if (Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, currentKey)) {
-          map[currentKey] = false;
-        } else {
-          delete map[currentKey];
-        }
-        currentKey = targetKey;
-      }
-      const badgeStr = badgeInput.value.trim();
-      const labelStr = labelInput.value.trim();
-      if (!badgeStr) {
-        delete map[targetKey];
-      } else if (labelStr) {
-        map[targetKey] = { badge: badgeStr, label: labelStr };
-      } else {
-        map[targetKey] = badgeStr;
-      }
-      next.mood_badges = map;
-      this._emitConfig(next, "badges");
-    };
-
-    keyInput.addEventListener("change", () => commit(keyInput.value));
-    badgeInput.addEventListener("input", () => commit());
-    labelInput.addEventListener("input", () => commit());
-    delBtn.addEventListener("click", () => {
-      const next = clonePlain(this._config);
-      const map =
-        next.mood_badges && typeof next.mood_badges === "object"
-          ? clonePlain(next.mood_badges)
-          : {};
-      if (Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, currentKey)) {
-        map[currentKey] = false;
-      } else {
-        delete map[currentKey];
-      }
-      next.mood_badges = map;
-      this._emitConfig(next, null);
-      this._renderBadgesList();
-    });
-
-    row.appendChild(keyInput);
-    row.appendChild(badgeInput);
-    row.appendChild(labelInput);
-    row.appendChild(delBtn);
-    return row;
-  }
-
-  _addBadgeRow() {
-    const next = clonePlain(this._config);
-    const map =
-      next.mood_badges && typeof next.mood_badges === "object"
-        ? clonePlain(next.mood_badges)
-        : {};
-    let idx = 1;
-    let key = `mood_${idx}`;
-    while (
-      Object.prototype.hasOwnProperty.call(map, key) ||
-      Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, key)
-    ) {
-      idx += 1;
-      key = `mood_${idx}`;
-    }
-    map[key] = "✨";
-    next.mood_badges = map;
-    this._emitConfig(next, null);
-    this._renderBadgesList();
-  }
-
   /* ---- status_entities editor ---- */
 
   _renderStatusList() {
@@ -2777,7 +3039,7 @@ class FaceIfCardEditor extends HTMLElement {
     const grid = document.createElement("div");
     grid.className = "row-inline";
 
-    const badgeField = this._createField("バッジ（空欄=mood_badges参照）");
+    const badgeField = this._createField("バッジ");
     const badgeInput = document.createElement("input");
     badgeInput.type = "text";
     badgeInput.value = badgeVal;
@@ -2804,6 +3066,11 @@ class FaceIfCardEditor extends HTMLElement {
     labelField.wrap.appendChild(labelInput);
     card.appendChild(labelField.wrap);
 
+    const colorVal =
+      isObj && typeof rawItem.color === "string" && rawItem.color.trim()
+        ? rawItem.color.trim()
+        : "";
+
     const commit = (entityOverride) => {
       const next = clonePlain(this._config);
       const arr = Array.isArray(next.status_entities)
@@ -2816,25 +3083,22 @@ class FaceIfCardEditor extends HTMLElement {
       const stateRaw = stateInput.value.trim();
       const label = labelInput.value.trim();
 
-      if (!badge && !stateRaw && !label) {
-        arr[index] = entity;
-      } else {
-        const obj = { entity };
-        if (badge) obj.badge = badge;
-        if (stateRaw) {
-          const parts = stateRaw
-            .split(",")
-            .map((p) => p.trim())
-            .filter(Boolean);
-          if (parts.length === 1) {
-            obj.state = parts[0];
-          } else if (parts.length > 1) {
-            obj.states = parts;
-          }
+      const obj = { entity };
+      if (badge) obj.badge = badge;
+      if (stateRaw) {
+        const parts = stateRaw
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (parts.length === 1) {
+          obj.state = parts[0];
+        } else if (parts.length > 1) {
+          obj.states = parts;
         }
-        if (label) obj.label = label;
-        arr[index] = obj;
       }
+      if (label) obj.label = label;
+      if (colorVal) obj.color = colorVal;
+      arr[index] = obj;
       next.status_entities = arr;
       this._emitConfig(next, "status");
     };

@@ -10,6 +10,7 @@ Home Assistant（Lovelace）で、AIアシスタント（Assist / LLM連携エ�
 - **環境ムード / 状態バッジ**: `mood_entity` や `status_entities` から右上に絵文字バッジを表示
 - **レトロゲーム風メッセージウィンドウ**: `message_entity` の内容を吹き出し表示（空のときも高さ維持でレイアウト崩れなし）
 - **レスポンシブ & 等幅フォールバック**: カード幅に合わせてスケーリング。カスタムフォント（例: `PixelMplus10`）の指定に対応
+- **ビジュアルエディタ対応**: Home Assistant のカード編集画面から GUI で全オプション（`faces` / `mood_badges` / `status_entities` を含む）を設定可能
 - **標準 `tap_action` 対応**: `hass-action` イベントで Home Assistant 標準のアクション（`more-info`, `navigate`, `perform-action`, `assist` 等）に対応
 - **HACS対応 / ビルド不要**: `face-if-card.js` 1ファイルでそのまま動作
 

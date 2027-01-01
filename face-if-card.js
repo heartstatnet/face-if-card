@@ -6,7 +6,15 @@
  */
 
 const CARD_TYPE = "face-if-card";
-const CARD_VERSION = "1.0.0";
+const CARD_EDITOR_TYPE = "face-if-card-editor";
+const CARD_VERSION = "0.2.0";
+const CORE_EDITOR_FACE_KEYS = [
+  "idle",
+  "listening",
+  "processing",
+  "responding",
+  "alert",
+];
 
 const DEFAULT_FONT_FAMILY =
   "'PixelMplus10', 'MS Gothic', 'Noto Sans Mono CJK JP', 'Hiragino Kaku Gothic ProN', 'DejaVu Sans Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace";
@@ -377,6 +385,10 @@ const STYLES = `
 
   *, *::before, *::after {
     box-sizing: border-box;
+  }
+
+  [hidden] {
+    display: none !important;
   }
 
   ha-card {
@@ -886,6 +898,10 @@ class FaceIfCard extends HTMLElement {
 
     this._onTap = this._handleTap.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
+  }
+
+  static getConfigElement() {
+    return document.createElement(CARD_EDITOR_TYPE);
   }
 
   static getStubConfig() {
@@ -1563,8 +1579,1322 @@ class FaceIfCard extends HTMLElement {
   }
 }
 
+/* ==========================================================================
+ * Visual Editor (<face-if-card-editor>)
+ * ========================================================================== */
+
+const EDITOR_FORM_SCHEMA = [
+  { name: "entity", selector: { entity: {} } },
+  { name: "name", selector: { text: {} } },
+  {
+    type: "grid",
+    name: "",
+    schema: [
+      { name: "show_name", selector: { boolean: {} } },
+      { name: "show_state", selector: { boolean: {} } },
+      { name: "show_indicator", selector: { boolean: {} } },
+    ],
+  },
+  {
+    type: "grid",
+    name: "",
+    schema: [
+      {
+        name: "layout",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "vertical", label: "縦並び（下）" },
+              { value: "horizontal", label: "横並び（右）" },
+            ],
+          },
+        },
+      },
+      { name: "font_family", selector: { text: {} } },
+    ],
+  },
+  {
+    type: "expandable",
+    title: "メッセージ / 吹き出し設定",
+    icon: "mdi:message-text-outline",
+    schema: [
+      { name: "message_entity", selector: { entity: {} } },
+      { name: "message_attribute", selector: { text: {} } },
+      {
+        type: "grid",
+        name: "",
+        schema: [
+          { name: "message_prefix", selector: { text: {} } },
+          {
+            name: "max_message_lines",
+            selector: { number: { min: 0, max: 20, mode: "box", step: 1 } },
+          },
+        ],
+      },
+      { name: "hide_empty_message", selector: { boolean: {} } },
+    ],
+  },
+  {
+    type: "expandable",
+    title: "ムード / アクション",
+    icon: "mdi:gesture-tap",
+    schema: [
+      { name: "mood_entity", selector: { entity: {} } },
+      { name: "tap_action", selector: { ui_action: {} } },
+    ],
+  },
+];
+
+const EDITOR_LABELS = {
+  entity: "状態エンティティ (entity)",
+  name: "カード名 (name)",
+  show_name: "名前を表示",
+  show_state: "状態ラベルを表示",
+  show_indicator: "思考インジケーター",
+  layout: "吹き出し位置",
+  font_family: "フォント (font_family)",
+  message_entity: "メッセージエンティティ (message_entity)",
+  message_attribute: "参照属性名（任意）",
+  message_prefix: "先頭接頭辞（例: ▸ ）",
+  max_message_lines: "最大行数（0=無制限）",
+  hide_empty_message: "空メッセージ時に吹き出しを非表示",
+  mood_entity: "ムードエンティティ (mood_entity)",
+  tap_action: "タップアクション",
+};
+
+const EDITOR_HELPERS = {
+  entity: "assist_satellite.* や sensor.* など（未指定時は idle 表示）",
+  font_family: "例: 'PixelMplus10', monospace",
+  message_attribute: "未指定時は state を表示します",
+  mood_entity: "カンマ区切りで複数ムード（例: hot,cleaning）にも対応",
+};
+
+const EDITOR_STYLES = `
+  :host {
+    display: block;
+    color: var(--primary-text-color, #f3f4f6);
+    font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  .editor-root {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  ha-form {
+    display: block;
+  }
+
+  .fallback-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.3));
+  }
+
+  details.section {
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.28));
+    border-radius: 8px;
+    background: var(--card-background-color, rgba(128, 128, 128, 0.04));
+    overflow: hidden;
+  }
+
+  details.section > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 14px;
+    cursor: pointer;
+    font-size: 0.94rem;
+    font-weight: 500;
+    list-style: none;
+    user-select: none;
+  }
+
+  details.section > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .summary-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .summary-chevron {
+    display: inline-block;
+    transition: transform 0.15s ease;
+    font-size: 0.78rem;
+    color: var(--secondary-text-color, #9ca3af);
+  }
+
+  details.section[open] .summary-chevron {
+    transform: rotate(90deg);
+  }
+
+  .summary-badge {
+    font-size: 0.72rem;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.35));
+    color: var(--secondary-text-color, #9ca3af);
+    white-space: nowrap;
+  }
+
+  .section-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 12px 12px;
+    border-top: 1px solid var(--divider-color, rgba(128, 128, 128, 0.2));
+    padding-top: 12px;
+  }
+
+  .section-note {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--secondary-text-color, #9ca3af);
+    line-height: 1.4;
+  }
+
+  .section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .row-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.25));
+    background: var(--secondary-background-color, rgba(128, 128, 128, 0.06));
+  }
+
+  .row-inline {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: end;
+  }
+
+  .row-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .row-header input {
+    flex: 1 1 auto;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-weight: 600;
+  }
+
+  .badge-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) 68px minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .field label {
+    font-size: 0.74rem;
+    color: var(--secondary-text-color, #9ca3af);
+  }
+
+  .color-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  input[type="text"],
+  input[type="number"],
+  select,
+  textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.4));
+    background: var(--card-background-color, #1f2937);
+    color: var(--primary-text-color, #f3f4f6);
+    font-size: 0.85rem;
+    font-family: inherit;
+  }
+
+  input[type="text"].mono,
+  textarea.mono {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+
+  textarea {
+    resize: vertical;
+    min-height: 54px;
+    line-height: 1.4;
+  }
+
+  input[type="color"] {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 30px;
+    padding: 1px;
+    border-radius: 4px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.4));
+    background: transparent;
+    cursor: pointer;
+  }
+
+  ha-entity-picker {
+    display: block;
+    width: 100%;
+  }
+
+  button.btn {
+    padding: 6px 11px;
+    border-radius: 5px;
+    border: 1px solid var(--divider-color, rgba(128, 128, 128, 0.4));
+    background: var(--card-background-color, rgba(128, 128, 128, 0.1));
+    color: var(--primary-text-color, #f3f4f6);
+    font-size: 0.8rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  button.btn:hover {
+    border-color: var(--primary-color, #38bdf8);
+  }
+
+  button.btn-primary {
+    border-color: var(--primary-color, #38bdf8);
+    color: var(--primary-color, #38bdf8);
+  }
+
+  button.btn-danger {
+    color: #f87171;
+    border-color: rgba(248, 113, 113, 0.45);
+  }
+
+  .empty-hint {
+    font-size: 0.8rem;
+    color: var(--secondary-text-color, #9ca3af);
+    margin: 0;
+  }
+
+  @media (max-width: 460px) {
+    .badge-row {
+      grid-template-columns: minmax(0, 1fr) 62px auto;
+    }
+    .badge-row .badge-label-input {
+      grid-column: 1 / -1;
+    }
+    .row-inline {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+`;
+
+function toColorInputValue(color, fallback = "#6b7280") {
+  if (typeof color !== "string") {
+    return fallback;
+  }
+  const trimmed = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{8}$/.test(trimmed)) {
+    return trimmed.slice(0, 7).toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{3,4}$/.test(trimmed)) {
+    return (
+      "#" +
+      trimmed[1] +
+      trimmed[1] +
+      trimmed[2] +
+      trimmed[2] +
+      trimmed[3] +
+      trimmed[3]
+    ).toLowerCase();
+  }
+  return fallback;
+}
+
+function clonePlain(obj) {
+  if (obj === null || typeof obj !== "object") {
+    return obj;
+  }
+  if (Array.isArray(obj)) {
+    return obj.map(clonePlain);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    out[k] = clonePlain(v);
+  }
+  return out;
+}
+
+class FaceIfCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = { type: `custom:${CARD_TYPE}` };
+    this._hass = null;
+    this._rendered = false;
+    this._internalSection = null;
+  }
+
+  setConfig(config) {
+    this._config = clonePlain(config || { type: `custom:${CARD_TYPE}` });
+    if (!this._rendered) {
+      this._buildDom();
+    }
+    const skipSection = this._internalSection;
+    this._internalSection = null;
+    this._syncForm();
+    if (skipSection !== "faces") {
+      this._renderFacesList();
+    }
+    if (skipSection !== "badges") {
+      this._renderBadgesList();
+    }
+    if (skipSection !== "status") {
+      this._renderStatusList();
+    }
+    this._updateSectionBadges();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._els) {
+      return;
+    }
+    if (this._els.haForm) {
+      this._els.haForm.hass = hass;
+    }
+    if (this._els.statusList) {
+      for (const picker of this._els.statusList.querySelectorAll("ha-entity-picker")) {
+        picker.hass = hass;
+      }
+    }
+  }
+
+  _emitConfig(nextConfig, internalSection = null) {
+    this._config = clonePlain(nextConfig);
+    this._internalSection = internalSection;
+    this._updateSectionBadges();
+    const ev = new CustomEvent("config-changed", {
+      detail: { config: clonePlain(this._config) },
+      bubbles: true,
+      composed: true,
+    });
+    this.dispatchEvent(ev);
+  }
+
+  _buildDom() {
+    const root = this.shadowRoot;
+    root.innerHTML = "";
+
+    const style = document.createElement("style");
+    style.textContent = EDITOR_STYLES;
+    root.appendChild(style);
+
+    const container = document.createElement("div");
+    container.className = "editor-root";
+
+    // Main native HA form
+    const haForm = document.createElement("ha-form");
+    haForm.schema = EDITOR_FORM_SCHEMA;
+    haForm.computeLabel = (s) => EDITOR_LABELS[s.name] || s.title || s.name || "";
+    haForm.computeHelper = (s) => EDITOR_HELPERS[s.name] || "";
+    haForm.hass = this._hass;
+    haForm.addEventListener("value-changed", (ev) => this._handleFormChanged(ev));
+    container.appendChild(haForm);
+
+    // Faces section
+    const facesSec = this._createSection("顔文字設定 (faces)");
+    const facesNote = document.createElement("p");
+    facesNote.className = "section-note";
+    facesNote.textContent =
+      "各状態の顔文字・色・アニメーションを編集できます。編集した項目のみ YAML に保存されます。";
+    facesSec.body.appendChild(facesNote);
+
+    const facesList = document.createElement("div");
+    facesList.style.display = "flex";
+    facesList.style.flexDirection = "column";
+    facesList.style.gap = "8px";
+    facesSec.body.appendChild(facesList);
+
+    const facesActions = document.createElement("div");
+    facesActions.className = "section-actions";
+    const addFaceBtn = document.createElement("button");
+    addFaceBtn.type = "button";
+    addFaceBtn.className = "btn btn-primary";
+    addFaceBtn.textContent = "＋ 状態を追加";
+    addFaceBtn.addEventListener("click", () => this._addFaceRow());
+    const resetFacesBtn = document.createElement("button");
+    resetFacesBtn.type = "button";
+    resetFacesBtn.className = "btn";
+    resetFacesBtn.textContent = "すべてデフォルトに戻す";
+    resetFacesBtn.addEventListener("click", () => {
+      const next = clonePlain(this._config);
+      delete next.faces;
+      this._emitConfig(next, null);
+      this._renderFacesList();
+    });
+    facesActions.appendChild(addFaceBtn);
+    facesActions.appendChild(resetFacesBtn);
+    facesSec.body.appendChild(facesActions);
+    container.appendChild(facesSec.details);
+
+    // Mood badges section
+    const badgesSec = this._createSection("ムードバッジ (mood_badges)");
+    const badgesNote = document.createElement("p");
+    badgesNote.className = "section-note";
+    badgesNote.textContent =
+      "mood_entity の状態名と表示する絵文字バッジの対応表です。";
+    badgesSec.body.appendChild(badgesNote);
+
+    const badgesList = document.createElement("div");
+    badgesList.style.display = "flex";
+    badgesList.style.flexDirection = "column";
+    badgesList.style.gap = "6px";
+    badgesSec.body.appendChild(badgesList);
+
+    const badgesActions = document.createElement("div");
+    badgesActions.className = "section-actions";
+    const addBadgeBtn = document.createElement("button");
+    addBadgeBtn.type = "button";
+    addBadgeBtn.className = "btn btn-primary";
+    addBadgeBtn.textContent = "＋ バッジを追加";
+    addBadgeBtn.addEventListener("click", () => this._addBadgeRow());
+    const resetBadgesBtn = document.createElement("button");
+    resetBadgesBtn.type = "button";
+    resetBadgesBtn.className = "btn";
+    resetBadgesBtn.textContent = "デフォルトに戻す";
+    resetBadgesBtn.addEventListener("click", () => {
+      const next = clonePlain(this._config);
+      delete next.mood_badges;
+      this._emitConfig(next, null);
+      this._renderBadgesList();
+    });
+    badgesActions.appendChild(addBadgeBtn);
+    badgesActions.appendChild(resetBadgesBtn);
+    badgesSec.body.appendChild(badgesActions);
+    container.appendChild(badgesSec.details);
+
+    // Status entities section
+    const statusSec = this._createSection("状態エンティティバッジ (status_entities)");
+    const statusNote = document.createElement("p");
+    statusNote.className = "section-note";
+    statusNote.textContent =
+      "複数エンティティを監視してバッジを表示します。バッジ未入力時は mood_badges の対応表を使用します。";
+    statusSec.body.appendChild(statusNote);
+
+    const statusList = document.createElement("div");
+    statusList.style.display = "flex";
+    statusList.style.flexDirection = "column";
+    statusList.style.gap = "8px";
+    statusSec.body.appendChild(statusList);
+
+    const statusActions = document.createElement("div");
+    statusActions.className = "section-actions";
+    const addStatusBtn = document.createElement("button");
+    addStatusBtn.type = "button";
+    addStatusBtn.className = "btn btn-primary";
+    addStatusBtn.textContent = "＋ エンティティを追加";
+    addStatusBtn.addEventListener("click", () => this._addStatusRow());
+    statusActions.appendChild(addStatusBtn);
+    statusSec.body.appendChild(statusActions);
+    container.appendChild(statusSec.details);
+
+    root.appendChild(container);
+
+    this._els = {
+      haForm,
+      facesBadge: facesSec.badge,
+      facesList,
+      badgesBadge: badgesSec.badge,
+      badgesList,
+      statusBadge: statusSec.badge,
+      statusList,
+    };
+    this._rendered = true;
+  }
+
+  _createSection(titleText) {
+    const details = document.createElement("details");
+    details.className = "section";
+
+    const summary = document.createElement("summary");
+    const left = document.createElement("span");
+    left.className = "summary-left";
+    const chevron = document.createElement("span");
+    chevron.className = "summary-chevron";
+    chevron.textContent = "▸";
+    const title = document.createElement("span");
+    title.textContent = titleText;
+    left.appendChild(chevron);
+    left.appendChild(title);
+
+    const badge = document.createElement("span");
+    badge.className = "summary-badge";
+
+    summary.appendChild(left);
+    summary.appendChild(badge);
+
+    const body = document.createElement("div");
+    body.className = "section-body";
+
+    details.appendChild(summary);
+    details.appendChild(body);
+    return { details, badge, body };
+  }
+
+  _syncForm() {
+    const cfg = this._config;
+    const hideEmpty =
+      cfg.hide_empty_message === true || cfg.keep_message_space === false;
+    const data = {
+      entity: cfg.entity || "",
+      name: cfg.name || "",
+      show_name: Boolean(cfg.show_name),
+      show_state: cfg.show_state !== false,
+      show_indicator: cfg.show_indicator !== false,
+      layout:
+        typeof cfg.layout === "string" &&
+        cfg.layout.trim().toLowerCase() === "horizontal"
+          ? "horizontal"
+          : typeof cfg.message_position === "string" &&
+              ["right", "side", "horizontal"].includes(
+                cfg.message_position.trim().toLowerCase()
+              )
+            ? "horizontal"
+            : "vertical",
+      font_family: cfg.font_family || "",
+      message_entity: cfg.message_entity || "",
+      message_attribute: cfg.message_attribute || "",
+      message_prefix: cfg.message_prefix || "",
+      max_message_lines:
+        Number.isInteger(cfg.max_message_lines) && cfg.max_message_lines > 0
+          ? cfg.max_message_lines
+          : 0,
+      hide_empty_message: hideEmpty,
+      mood_entity: cfg.mood_entity || "",
+      tap_action:
+        cfg.tap_action && typeof cfg.tap_action === "object"
+          ? clonePlain(cfg.tap_action)
+          : { action: "more-info" },
+    };
+    this._els.haForm.data = data;
+  }
+
+  _handleFormChanged(ev) {
+    ev.stopPropagation();
+    const val = ev.detail?.value;
+    if (!val || typeof val !== "object") {
+      return;
+    }
+
+    const next = clonePlain(this._config);
+    const stringFields = [
+      "entity",
+      "name",
+      "font_family",
+      "message_entity",
+      "message_attribute",
+      "message_prefix",
+      "mood_entity",
+    ];
+    for (const key of stringFields) {
+      if (typeof val[key] === "string" && val[key].length > 0) {
+        next[key] = val[key];
+      } else {
+        delete next[key];
+      }
+    }
+
+    next.show_name = Boolean(val.show_name);
+    next.show_state = val.show_state !== false;
+    next.show_indicator = val.show_indicator !== false;
+    next.layout = val.layout === "horizontal" ? "horizontal" : "vertical";
+    delete next.message_position;
+
+    if (val.hide_empty_message) {
+      next.hide_empty_message = true;
+      delete next.keep_message_space;
+    } else {
+      delete next.hide_empty_message;
+      delete next.keep_message_space;
+    }
+
+    const maxLines = Number(val.max_message_lines);
+    if (Number.isFinite(maxLines) && Math.floor(maxLines) > 0) {
+      next.max_message_lines = Math.floor(maxLines);
+    } else {
+      delete next.max_message_lines;
+    }
+
+    if (val.tap_action && typeof val.tap_action === "object") {
+      next.tap_action = clonePlain(val.tap_action);
+    } else {
+      delete next.tap_action;
+    }
+
+    this._emitConfig(next, "form");
+  }
+
+  _updateSectionBadges() {
+    if (!this._els) {
+      return;
+    }
+    const faceKeys =
+      this._config.faces && typeof this._config.faces === "object"
+        ? Object.keys(this._config.faces)
+        : [];
+    this._els.facesBadge.textContent =
+      faceKeys.length > 0 ? `カスタム ${faceKeys.length}件` : "デフォルト";
+
+    const badgeKeys =
+      this._config.mood_badges && typeof this._config.mood_badges === "object"
+        ? Object.keys(this._config.mood_badges)
+        : [];
+    this._els.badgesBadge.textContent =
+      badgeKeys.length > 0 ? `カスタム ${badgeKeys.length}件` : "デフォルト";
+
+    const statusCount = Array.isArray(this._config.status_entities)
+      ? this._config.status_entities.length
+      : 0;
+    this._els.statusBadge.textContent = `${statusCount}件`;
+  }
+
+  /* ---- faces editor ---- */
+
+  _getEditableFaceKeys() {
+    const ordered = [...CORE_EDITOR_FACE_KEYS];
+    const userFaces =
+      this._config.faces && typeof this._config.faces === "object"
+        ? this._config.faces
+        : {};
+    for (const key of Object.keys(userFaces)) {
+      if (!ordered.includes(key)) {
+        ordered.push(key);
+      }
+    }
+    return ordered;
+  }
+
+  _renderFacesList() {
+    const list = this._els.facesList;
+    list.innerHTML = "";
+    const merged = buildFacesMap(this._config.faces);
+    const userFaces =
+      this._config.faces && typeof this._config.faces === "object"
+        ? this._config.faces
+        : {};
+    const keys = this._getEditableFaceKeys();
+
+    for (const stateKey of keys) {
+      const entry = merged[stateKey] || normalizeFaceEntry(DEFAULT_FACES.idle, null);
+      const isCustomKey = !Object.prototype.hasOwnProperty.call(
+        DEFAULT_FACES,
+        stateKey
+      );
+      const isOverridden = Object.prototype.hasOwnProperty.call(
+        userFaces,
+        stateKey
+      );
+      list.appendChild(
+        this._buildFaceRow(stateKey, entry, isCustomKey, isOverridden)
+      );
+    }
+  }
+
+  _buildFaceRow(initialKey, entry, isCustomKey, isOverridden) {
+    let currentKey = initialKey;
+    const isFramesInitial = Array.isArray(entry.frames) && entry.frames.length > 0;
+
+    const card = document.createElement("div");
+    card.className = "row-card";
+
+    // Header: state key + delete/reset
+    const header = document.createElement("div");
+    header.className = "row-header";
+
+    const keyInput = document.createElement("input");
+    keyInput.type = "text";
+    keyInput.value = initialKey;
+    keyInput.placeholder = "状態名 (例: happy)";
+    keyInput.setAttribute("aria-label", "状態名");
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = isCustomKey ? "btn btn-danger" : "btn";
+    delBtn.textContent = isCustomKey ? "削除" : "リセット";
+    delBtn.disabled = !isCustomKey && !isOverridden;
+
+    header.appendChild(keyInput);
+    header.appendChild(delBtn);
+    card.appendChild(header);
+
+    // Mode + Animation
+    const topGrid = document.createElement("div");
+    topGrid.className = "row-inline";
+
+    const modeField = this._createField("表示モード");
+    const modeSelect = document.createElement("select");
+    const optText = document.createElement("option");
+    optText.value = "text";
+    optText.textContent = "単一テキスト";
+    const optFrames = document.createElement("option");
+    optFrames.value = "frames";
+    optFrames.textContent = "フレームアニメ";
+    modeSelect.appendChild(optText);
+    modeSelect.appendChild(optFrames);
+    modeSelect.value = isFramesInitial ? "frames" : "text";
+    modeField.wrap.appendChild(modeSelect);
+
+    const animField = this._createField("アニメーション");
+    const animSelect = document.createElement("select");
+    for (const anim of [
+      "none",
+      "breathe",
+      "pulse",
+      "blink",
+      "bounce",
+      "shake",
+      "float",
+    ]) {
+      const opt = document.createElement("option");
+      opt.value = anim;
+      opt.textContent = anim;
+      animSelect.appendChild(opt);
+    }
+    animSelect.value = entry.animation || "none";
+    animField.wrap.appendChild(animSelect);
+
+    topGrid.appendChild(modeField.wrap);
+    topGrid.appendChild(animField.wrap);
+    card.appendChild(topGrid);
+
+    // Single text input
+    const textField = this._createField("顔文字テキスト");
+    const textInput = document.createElement("input");
+    textInput.type = "text";
+    textInput.className = "mono";
+    textInput.value = entry.text || (entry.frames ? entry.frames[0] || "" : "");
+    textInput.placeholder = "( - _ - )";
+    textField.wrap.appendChild(textInput);
+    textField.wrap.hidden = isFramesInitial;
+    card.appendChild(textField.wrap);
+
+    // Frames inputs
+    const framesGrid = document.createElement("div");
+    framesGrid.className = "row-inline";
+    framesGrid.hidden = !isFramesInitial;
+
+    const framesField = this._createField("フレーム（1行に1フレーム）");
+    const framesArea = document.createElement("textarea");
+    framesArea.className = "mono";
+    framesArea.value = isFramesInitial
+      ? entry.frames.join("\n")
+      : `${textInput.value || "( ^ o ^ )"}\n( ^ - ^ )`;
+    framesField.wrap.appendChild(framesArea);
+
+    const intervalField = this._createField("切替間隔 (ms)");
+    const intervalInput = document.createElement("input");
+    intervalInput.type = "number";
+    intervalInput.min = String(MIN_FRAME_INTERVAL_MS);
+    intervalInput.step = "20";
+    intervalInput.value = String(entry.interval || DEFAULT_FRAME_INTERVAL_MS);
+    intervalField.wrap.appendChild(intervalInput);
+
+    framesGrid.appendChild(framesField.wrap);
+    framesGrid.appendChild(intervalField.wrap);
+    card.appendChild(framesGrid);
+
+    // Color + optional label
+    const bottomGrid = document.createElement("div");
+    bottomGrid.className = "row-inline";
+
+    const colorField = this._createField("カラー");
+    const colorWrap = document.createElement("div");
+    colorWrap.className = "color-wrap";
+    const colorPicker = document.createElement("input");
+    colorPicker.type = "color";
+    colorPicker.value = toColorInputValue(entry.color);
+    const colorText = document.createElement("input");
+    colorText.type = "text";
+    colorText.className = "mono";
+    colorText.value = entry.color || "#6b7280";
+    colorWrap.appendChild(colorPicker);
+    colorWrap.appendChild(colorText);
+    colorField.wrap.appendChild(colorWrap);
+
+    const labelField = this._createField("状態ラベル上書き（任意）");
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.value = entry.label || "";
+    labelInput.placeholder = "例: しゃべり中";
+    labelField.wrap.appendChild(labelInput);
+
+    bottomGrid.appendChild(colorField.wrap);
+    bottomGrid.appendChild(labelField.wrap);
+    card.appendChild(bottomGrid);
+
+    const commitRow = (newKeyOverride) => {
+      const next = clonePlain(this._config);
+      const nextFaces =
+        next.faces && typeof next.faces === "object"
+          ? clonePlain(next.faces)
+          : {};
+
+      const targetKey = (
+        newKeyOverride !== undefined ? newKeyOverride : keyInput.value
+      ).trim();
+      if (!targetKey) {
+        return;
+      }
+
+      if (targetKey !== currentKey) {
+        delete nextFaces[currentKey];
+        currentKey = targetKey;
+      }
+
+      const faceObj = {
+        animation: animSelect.value,
+        color: colorText.value.trim() || "#6b7280",
+      };
+      if (modeSelect.value === "frames") {
+        const lines = framesArea.value
+          .split("\n")
+          .map((l) => l.replace(/\r$/, ""))
+          .filter((l) => l.length > 0);
+        faceObj.frames = lines.length > 0 ? lines : [textInput.value || "( - _ - )"];
+        faceObj.interval = normalizeInterval(
+          intervalInput.value,
+          DEFAULT_FRAME_INTERVAL_MS
+        );
+      } else {
+        faceObj.text = textInput.value;
+      }
+      if (labelInput.value.trim()) {
+        faceObj.label = labelInput.value.trim();
+      }
+
+      nextFaces[targetKey] = faceObj;
+      next.faces = nextFaces;
+      delBtn.disabled = false;
+      this._emitConfig(next, "faces");
+    };
+
+    keyInput.addEventListener("change", () => {
+      commitRow(keyInput.value);
+    });
+    modeSelect.addEventListener("change", () => {
+      const isF = modeSelect.value === "frames";
+      textField.wrap.hidden = isF;
+      framesGrid.hidden = !isF;
+      commitRow();
+    });
+    textInput.addEventListener("input", () => commitRow());
+    framesArea.addEventListener("input", () => commitRow());
+    intervalInput.addEventListener("input", () => commitRow());
+    animSelect.addEventListener("change", () => commitRow());
+    colorPicker.addEventListener("input", () => {
+      colorText.value = colorPicker.value;
+      commitRow();
+    });
+    colorText.addEventListener("input", () => {
+      if (/^#[0-9a-fA-F]{6}$/.test(colorText.value.trim())) {
+        colorPicker.value = colorText.value.trim();
+      }
+      commitRow();
+    });
+    labelInput.addEventListener("input", () => commitRow());
+
+    delBtn.addEventListener("click", () => {
+      const next = clonePlain(this._config);
+      if (next.faces && typeof next.faces === "object") {
+        delete next.faces[currentKey];
+        if (Object.keys(next.faces).length === 0) {
+          delete next.faces;
+        }
+      }
+      this._emitConfig(next, null);
+      this._renderFacesList();
+    });
+
+    return card;
+  }
+
+  _addFaceRow() {
+    const next = clonePlain(this._config);
+    const nextFaces =
+      next.faces && typeof next.faces === "object"
+        ? clonePlain(next.faces)
+        : {};
+    let idx = 1;
+    let key = `custom_${idx}`;
+    while (
+      Object.prototype.hasOwnProperty.call(nextFaces, key) ||
+      Object.prototype.hasOwnProperty.call(DEFAULT_FACES, key)
+    ) {
+      idx += 1;
+      key = `custom_${idx}`;
+    }
+    nextFaces[key] = {
+      text: "( ・∀・ )",
+      animation: "none",
+      color: "#a78bfa",
+    };
+    next.faces = nextFaces;
+    this._emitConfig(next, null);
+    this._renderFacesList();
+  }
+
+  /* ---- mood_badges editor ---- */
+
+  _getEditableBadgeEntries() {
+    const merged = buildMoodBadgesMap(this._config.mood_badges);
+    return Object.entries(merged).map(([key, info]) => ({
+      key,
+      badge: info.badge,
+      label: info.label !== key ? info.label : "",
+    }));
+  }
+
+  _renderBadgesList() {
+    const list = this._els.badgesList;
+    list.innerHTML = "";
+    const entries = this._getEditableBadgeEntries();
+    if (entries.length === 0) {
+      const p = document.createElement("p");
+      p.className = "empty-hint";
+      p.textContent = "バッジが設定されていません。";
+      list.appendChild(p);
+      return;
+    }
+    for (const item of entries) {
+      list.appendChild(this._buildBadgeRow(item));
+    }
+  }
+
+  _buildBadgeRow(item) {
+    let currentKey = item.key;
+    const row = document.createElement("div");
+    row.className = "badge-row";
+
+    const keyInput = document.createElement("input");
+    keyInput.type = "text";
+    keyInput.className = "mono";
+    keyInput.value = item.key;
+    keyInput.placeholder = "状態名";
+
+    const badgeInput = document.createElement("input");
+    badgeInput.type = "text";
+    badgeInput.value = item.badge;
+    badgeInput.placeholder = "🔥";
+
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.className = "badge-label-input";
+    labelInput.value = item.label;
+    labelInput.placeholder = "ラベル（任意）";
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-danger";
+    delBtn.textContent = "削除";
+
+    const commit = (newKeyOverride) => {
+      const next = clonePlain(this._config);
+      const map =
+        next.mood_badges && typeof next.mood_badges === "object"
+          ? clonePlain(next.mood_badges)
+          : {};
+      const targetKey = (
+        newKeyOverride !== undefined ? newKeyOverride : keyInput.value
+      ).trim();
+      if (!targetKey) {
+        return;
+      }
+      if (targetKey !== currentKey) {
+        if (Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, currentKey)) {
+          map[currentKey] = false;
+        } else {
+          delete map[currentKey];
+        }
+        currentKey = targetKey;
+      }
+      const badgeStr = badgeInput.value.trim();
+      const labelStr = labelInput.value.trim();
+      if (!badgeStr) {
+        delete map[targetKey];
+      } else if (labelStr) {
+        map[targetKey] = { badge: badgeStr, label: labelStr };
+      } else {
+        map[targetKey] = badgeStr;
+      }
+      next.mood_badges = map;
+      this._emitConfig(next, "badges");
+    };
+
+    keyInput.addEventListener("change", () => commit(keyInput.value));
+    badgeInput.addEventListener("input", () => commit());
+    labelInput.addEventListener("input", () => commit());
+    delBtn.addEventListener("click", () => {
+      const next = clonePlain(this._config);
+      const map =
+        next.mood_badges && typeof next.mood_badges === "object"
+          ? clonePlain(next.mood_badges)
+          : {};
+      if (Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, currentKey)) {
+        map[currentKey] = false;
+      } else {
+        delete map[currentKey];
+      }
+      next.mood_badges = map;
+      this._emitConfig(next, null);
+      this._renderBadgesList();
+    });
+
+    row.appendChild(keyInput);
+    row.appendChild(badgeInput);
+    row.appendChild(labelInput);
+    row.appendChild(delBtn);
+    return row;
+  }
+
+  _addBadgeRow() {
+    const next = clonePlain(this._config);
+    const map =
+      next.mood_badges && typeof next.mood_badges === "object"
+        ? clonePlain(next.mood_badges)
+        : {};
+    let idx = 1;
+    let key = `mood_${idx}`;
+    while (
+      Object.prototype.hasOwnProperty.call(map, key) ||
+      Object.prototype.hasOwnProperty.call(DEFAULT_MOOD_BADGES, key)
+    ) {
+      idx += 1;
+      key = `mood_${idx}`;
+    }
+    map[key] = "✨";
+    next.mood_badges = map;
+    this._emitConfig(next, null);
+    this._renderBadgesList();
+  }
+
+  /* ---- status_entities editor ---- */
+
+  _renderStatusList() {
+    const list = this._els.statusList;
+    list.innerHTML = "";
+    const items = Array.isArray(this._config.status_entities)
+      ? this._config.status_entities
+      : [];
+    if (items.length === 0) {
+      const p = document.createElement("p");
+      p.className = "empty-hint";
+      p.textContent = "追加の監視エンティティはありません。";
+      list.appendChild(p);
+      return;
+    }
+    items.forEach((rawItem, index) => {
+      list.appendChild(this._buildStatusRow(rawItem, index));
+    });
+  }
+
+  _buildStatusRow(rawItem, index) {
+    const isObj = rawItem && typeof rawItem === "object";
+    const entityVal = isObj ? String(rawItem.entity || "") : String(rawItem || "");
+    const badgeVal = isObj && typeof rawItem.badge === "string" ? rawItem.badge : "";
+    const stateVal = isObj
+      ? Array.isArray(rawItem.states)
+        ? rawItem.states.join(", ")
+        : rawItem.state !== undefined && rawItem.state !== null
+          ? String(rawItem.state)
+          : ""
+      : "";
+    const labelVal = isObj && typeof rawItem.label === "string" ? rawItem.label : "";
+
+    const card = document.createElement("div");
+    card.className = "row-card";
+
+    const header = document.createElement("div");
+    header.className = "row-header";
+
+    const useEntityPicker = Boolean(customElements.get("ha-entity-picker"));
+    let entityControl;
+    if (useEntityPicker) {
+      entityControl = document.createElement("ha-entity-picker");
+      entityControl.hass = this._hass;
+      entityControl.value = entityVal;
+      entityControl.allowCustomEntity = true;
+      entityControl.style.flex = "1 1 auto";
+    } else {
+      entityControl = document.createElement("input");
+      entityControl.type = "text";
+      entityControl.className = "mono";
+      entityControl.value = entityVal;
+      entityControl.placeholder = "binary_sensor.vacuum";
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-danger";
+    delBtn.textContent = "削除";
+
+    header.appendChild(entityControl);
+    header.appendChild(delBtn);
+    card.appendChild(header);
+
+    const grid = document.createElement("div");
+    grid.className = "row-inline";
+
+    const badgeField = this._createField("バッジ（空欄=mood_badges参照）");
+    const badgeInput = document.createElement("input");
+    badgeInput.type = "text";
+    badgeInput.value = badgeVal;
+    badgeInput.placeholder = "🧹";
+    badgeField.wrap.appendChild(badgeInput);
+
+    const stateField = this._createField("一致状態（カンマ区切り可）");
+    const stateInput = document.createElement("input");
+    stateInput.type = "text";
+    stateInput.className = "mono";
+    stateInput.value = stateVal;
+    stateInput.placeholder = "on, open";
+    stateField.wrap.appendChild(stateInput);
+
+    grid.appendChild(badgeField.wrap);
+    grid.appendChild(stateField.wrap);
+    card.appendChild(grid);
+
+    const labelField = this._createField("ラベル / ツールチップ（任意）");
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.value = labelVal;
+    labelInput.placeholder = "掃除中";
+    labelField.wrap.appendChild(labelInput);
+    card.appendChild(labelField.wrap);
+
+    const commit = (entityOverride) => {
+      const next = clonePlain(this._config);
+      const arr = Array.isArray(next.status_entities)
+        ? clonePlain(next.status_entities)
+        : [];
+      const entity = (
+        entityOverride !== undefined ? entityOverride : entityControl.value || ""
+      ).trim();
+      const badge = badgeInput.value.trim();
+      const stateRaw = stateInput.value.trim();
+      const label = labelInput.value.trim();
+
+      if (!badge && !stateRaw && !label) {
+        arr[index] = entity;
+      } else {
+        const obj = { entity };
+        if (badge) obj.badge = badge;
+        if (stateRaw) {
+          const parts = stateRaw
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+          if (parts.length === 1) {
+            obj.state = parts[0];
+          } else if (parts.length > 1) {
+            obj.states = parts;
+          }
+        }
+        if (label) obj.label = label;
+        arr[index] = obj;
+      }
+      next.status_entities = arr;
+      this._emitConfig(next, "status");
+    };
+
+    if (useEntityPicker) {
+      entityControl.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        commit(ev.detail?.value || "");
+      });
+    } else {
+      entityControl.addEventListener("input", () => commit());
+    }
+    badgeInput.addEventListener("input", () => commit());
+    stateInput.addEventListener("input", () => commit());
+    labelInput.addEventListener("input", () => commit());
+    delBtn.addEventListener("click", () => {
+      const next = clonePlain(this._config);
+      const arr = Array.isArray(next.status_entities)
+        ? clonePlain(next.status_entities)
+        : [];
+      arr.splice(index, 1);
+      if (arr.length === 0) {
+        delete next.status_entities;
+      } else {
+        next.status_entities = arr;
+      }
+      this._emitConfig(next, null);
+      this._renderStatusList();
+    });
+
+    return card;
+  }
+
+  _addStatusRow() {
+    const next = clonePlain(this._config);
+    const arr = Array.isArray(next.status_entities)
+      ? clonePlain(next.status_entities)
+      : [];
+    arr.push({ entity: "", badge: "✨", state: "on" });
+    next.status_entities = arr;
+    this._emitConfig(next, null);
+    this._renderStatusList();
+  }
+
+  _createField(labelText) {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    wrap.appendChild(label);
+    return { wrap, label };
+  }
+}
+
 if (!customElements.get(CARD_TYPE)) {
   customElements.define(CARD_TYPE, FaceIfCard);
+}
+
+if (!customElements.get(CARD_EDITOR_TYPE)) {
+  customElements.define(CARD_EDITOR_TYPE, FaceIfCardEditor);
 }
 
 window.customCards = window.customCards || [];
